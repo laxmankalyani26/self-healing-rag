@@ -1,6 +1,6 @@
 # Codex evidence pack — Aster Self-Healing RAG
 
-This document records the project lifecycle for the Build with Codex challenge. Replace the remaining ship items with links and the final verification record before submitting.
+This document records the project lifecycle for the Build with Codex challenge.
 
 ## 1. Understand
 
@@ -29,8 +29,10 @@ This document records the project lifecycle for the Build with Codex challenge. 
 ## 4. Test
 
 - Backend unit tests use synthetic documents and fake vector/model responses; no live Gemini key is used.
-- **Final command/result:** fill in after the final run of `cd backend && python -m pytest -q`.
-- **Container verification:** Docker is not available in the current build environment; record a successful `docker compose up --build` run before calling the release verified.
+- **Backend tests:** GitHub Actions ran `python -m pytest -q` successfully: 10 passed in [run 47540402416](https://github.com/laxmankalyani26/self-healing-rag/actions/runs/47540402416).
+- **Frontend check:** the same workflow completed `python -m compileall -q app.py` successfully.
+- **Local syntax check:** `python -m compileall -q backend/app backend/tests frontend/app.py` passed.
+- **Container verification:** Docker is unavailable in this build environment, so `docker compose up --build` has not been exercised.
 
 ## 5. Review
 
@@ -46,10 +48,10 @@ This document records the project lifecycle for the Build with Codex challenge. 
 ## 7. Ship
 
 - **Public repository:** `https://github.com/laxmankalyani26/self-healing-rag`
-- **Runnable release:** Docker Compose instructions are provided in the README; publish a tagged GitHub Release after changes are pushed.
+- **Runnable setup:** Docker Compose instructions are provided in the README. The container build still needs a real-machine run before describing it as runtime-verified.
 - **Live URL:** pending deployment and provider-secret setup.
-- **Credential rotation:** pending owner action in Google AI Studio before any deployment.
-- **GitHub write access:** pending; this local working copy was downloaded as an archive and has no Git history.
+- **Credential rotation:** pending owner action in Google AI Studio before any deployment. A new key must be stored as a deployment secret and must never be committed.
+- **Repository update:** the work was committed to the existing public repository, preserving its history; the current branch no longer contains the generated vector-store database or the hard-coded provider key.
 
 ## 8. Automate
 
