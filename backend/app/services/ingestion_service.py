@@ -1,98 +1,173 @@
-import os
+"""Safe document ingestion, OCR fallback, and persistent document registry."""
+
 import hashlib
 import json
-from langchain_community.document_loaders import PyPDFLoader
+import os
+import shutil
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_community.vectorstores import Chroma
+
+from app.config import CHUNK_OVERLAP, CHUNK_SIZE, DATA_DIR, REGISTRY_PATH, UPLOAD_DIR, VECTORSTORE_DIR
+from app.services.embedding_service import get_embeddings
+
+
+class OCRUnavailableError(RuntimeError):
+    """Raised when scanned-PDF OCR is requested without the Tesseract engine."""
 
 
 class IngestionService:
+    def __init__(self, vector_db=None, embeddings=None):
+        self._vector_db = vector_db
+        self._embeddings = embeddings
 
-    def __init__(self):
+    @property
+    def vector_db(self):
+        if self._vector_db is None:
+            VECTORSTORE_DIR.mkdir(parents=True, exist_ok=True)
+            self._vector_db = Chroma(
+                collection_name="self_healing_rag",
+                persist_directory=str(VECTORSTORE_DIR),
+                embedding_function=self.embeddings,
+            )
+        return self._vector_db
 
-        self.embedding_model = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-MiniLM-L6-v2"
-        )
+    @property
+    def embeddings(self):
+        if self._embeddings is None:
+            self._embeddings = get_embeddings()
+        return self._embeddings
 
-        self.vector_db = Chroma(
-            persist_directory="backend/vectorstore",
-            embedding_function=self.embedding_model
-        )
-
-        self.upload_dir = "backend/data"
-
-        os.makedirs(self.upload_dir, exist_ok=True)
-        self.registry_path = "data/documents.json"
-    def generate_file_hash(self, file_path):
-
-        hasher = hashlib.md5()
-
-        with open(file_path, "rb") as file:
-
-            buffer = file.read()
-
-            hasher.update(buffer)
-
+    @staticmethod
+    def generate_file_hash(file_path: str) -> str:
+        hasher = hashlib.sha256()
+        with open(file_path, "rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                hasher.update(block)
         return hasher.hexdigest()
-    
-    def load_registry(self):
 
-        with open(self.registry_path, "r") as file:
+    def load_registry(self) -> List[Dict]:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if not REGISTRY_PATH.exists():
+            self.save_registry([])
+        with REGISTRY_PATH.open("r", encoding="utf-8") as registry_file:
+            content = json.load(registry_file)
+        if not isinstance(content, list):
+            raise ValueError("Document registry is invalid")
+        return content
 
-            return json.load(file)
+    def save_registry(self, registry: List[Dict]) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        temporary_path = REGISTRY_PATH.with_suffix(".tmp")
+        with temporary_path.open("w", encoding="utf-8") as registry_file:
+            json.dump(registry, registry_file, indent=2)
+        os.replace(temporary_path, REGISTRY_PATH)
 
+    def find_by_hash(self, file_hash: str) -> Optional[Dict]:
+        return next(
+            (document for document in self.load_registry() if document.get("file_hash") == file_hash),
+            None,
+        )
 
-    def save_registry(self, registry):
+    def document_exists(self, file_hash: str) -> bool:
+        return self.find_by_hash(file_hash) is not None
 
-        with open(self.registry_path, "w") as file:
+    @staticmethod
+    def _load_pdf(file_path: str, filename: str, ocr_enabled: bool):
+        import fitz
 
-            json.dump(registry, file, indent=4)
+        pages = []
+        ocr_used = False
+        pdf = fitz.open(file_path)
+        try:
+            for page_number, page in enumerate(pdf, start=1):
+                text = page.get_text("text").strip()
+                if not text and ocr_enabled:
+                    if not shutil.which("tesseract"):
+                        raise OCRUnavailableError(
+                            "This PDF appears scanned, but Tesseract OCR is not installed. "
+                            "Use the Docker image or install Tesseract and retry."
+                        )
+                    import pytesseract
+                    from PIL import Image
 
+                    raster = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                    image = Image.open(BytesIO(raster.tobytes("png")))
+                    text = pytesseract.image_to_string(image, lang="eng").strip()
+                    ocr_used = True
+                if text:
+                    pages.append(
+                        Document(
+                            page_content=text,
+                            metadata={"source": filename, "page": page_number},
+                        )
+                    )
+        finally:
+            pdf.close()
+        return pages, ocr_used
 
-    def document_exists(self, file_hash):
+    @staticmethod
+    def _load_text(file_path: str, filename: str):
+        text = Path(file_path).read_text(encoding="utf-8", errors="replace").strip()
+        return [Document(page_content=text, metadata={"source": filename, "page": 1})] if text else []
 
-        registry = self.load_registry()
+    def ingest_file(self, file_path: str, filename: str, file_hash: str, ocr_enabled: bool = True):
+        extension = Path(filename).suffix.lower()
+        if extension == ".pdf":
+            documents, ocr_used = self._load_pdf(file_path, filename, ocr_enabled)
+        elif extension in {".txt", ".md"}:
+            documents, ocr_used = self._load_text(file_path, filename), False
+        else:
+            raise ValueError("Supported document types are PDF, TXT, and Markdown")
 
-        for document in registry:
+        if not documents:
+            raise ValueError("No readable text was found in this document")
 
-            if document["file_hash"] == file_hash:
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=CHUNK_SIZE,
+            chunk_overlap=CHUNK_OVERLAP,
+            add_start_index=True,
+        )
+        chunks = splitter.split_documents(documents)
+        for chunk in chunks:
+            chunk.metadata.update({"document_id": file_hash, "file_hash": file_hash})
 
-                return True
+        ids = [f"{file_hash}:{index}" for index in range(len(chunks))]
+        self.vector_db.add_documents(chunks, ids=ids)
 
-        return False
-
-
-    def register_document(
-        self,
-        filename,
-        file_hash,
-        chunks_created
-    ):
-
-        registry = self.load_registry()
-
-        registry.append({
+        record = {
+            "document_id": file_hash,
             "filename": filename,
             "file_hash": file_hash,
-            "chunks_created": chunks_created
-        })
-
+            "storage_name": Path(file_path).name,
+            "chunks_created": len(chunks),
+            "ocr_used": ocr_used,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        registry = self.load_registry()
+        registry.append(record)
         self.save_registry(registry)
+        return record
 
-    def ingest_pdf(self, file_path):
+    def list_documents(self):
+        return self.load_registry()
 
-        loader = PyPDFLoader(file_path)
+    def remove_document(self, document_id: str):
+        registry = self.load_registry()
+        record = next((item for item in registry if item.get("document_id") == document_id), None)
+        if record is None:
+            return False
 
-        documents = loader.load()
+        self.vector_db.delete(where={"document_id": document_id})
+        self.save_registry([item for item in registry if item.get("document_id") != document_id])
 
-        text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=500,
-            chunk_overlap=50
-        )
+        storage_name = record.get("storage_name", "")
+        if storage_name and Path(storage_name).name == storage_name:
+            (UPLOAD_DIR / storage_name).unlink(missing_ok=True)
+        return True
 
-        chunks = text_splitter.split_documents(documents)
-
-        self.vector_db.add_documents(chunks)
-
-        return len(chunks)

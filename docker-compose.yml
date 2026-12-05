@@ -1,30 +1,42 @@
 services:
-
   backend:
-
     build:
       context: ./backend
-
-    container_name: rag-backend
-
     ports:
       - "8000:8000"
     environment:
-      - GEMINI_API_KEY=AIzaSyCp4dxxAuOg3CeCLkkfteKk6bXJQ0sjK9U
-    restart: always
-
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      APP_API_KEY: ${APP_API_KEY:?Set APP_API_KEY in .env}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      RAG_DATA_DIR: /app/data
+      RAG_VECTORSTORE_DIR: /app/vectorstore
+    volumes:
+      - rag_data:/app/data
+      - rag_vectorstore:/app/vectorstore
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    restart: unless-stopped
 
   frontend:
-
     build:
       context: ./frontend
-
-    container_name: rag-frontend
-
     ports:
       - "8501:8501"
-
+    environment:
+      BACKEND_URL: http://backend:8000
+      APP_API_KEY: ${APP_API_KEY:?Set APP_API_KEY in .env}
+      APP_ACCESS_PASSWORD: ${APP_ACCESS_PASSWORD:?Set APP_ACCESS_PASSWORD in .env}
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
-    restart: always
+volumes:
+  rag_data:
+  rag_vectorstore:
+

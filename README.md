@@ -1,333 +1,111 @@
-# 🚀 Self-Healing Conversational RAG System
+# Aster — Self-Healing RAG Workspace
 
-An enterprise-style Conversational Retrieval-Augmented Generation (RAG) system built using FastAPI, Streamlit, ChromaDB, Ollama, LangChain, and Docker.
+A document question-answering workspace that checks retrieved evidence, critiques each draft answer, repairs retrieval when needed, and refuses when it cannot verify an answer. It supports text PDFs, scanned PDFs through local Tesseract OCR, TXT, and Markdown.
 
-This project enables users to upload PDF documents, perform semantic search over document content, and interact with an AI assistant capable of context-aware conversational question answering.
+> **Security notice:** A Gemini API key was present in an earlier Compose configuration. Treat it as exposed and revoke it in Google AI Studio before using this project. Never reuse it. The application now reads provider keys from environment variables.
 
-The system also includes self-healing retrieval logic that retries retrieval using rewritten queries when weak semantic matches are detected.
+## Capabilities
 
----
+- Upload and index PDF, TXT, and Markdown sources, with a 20 MB upload limit and duplicate detection.
+- Extract text from ordinary PDFs; OCR scanned pages locally with Tesseract when extraction returns no text.
+- Ask multi-turn questions and receive source names, page references, relevance scores, and a visible retry trace.
+- Critique every generated draft against retrieved passages; rewrite the search and retry up to a configurable limit.
+- Remove indexed sources and their persisted vectors from the document library.
+- Store documents and vectors in persistent Docker volumes with consistent paths.
+- Protect API routes with a shared service key and optionally gate the Streamlit workspace with a password.
 
-# ✨ Features
-
-## 📄 PDF Document Ingestion
-
-* Upload PDF documents dynamically
-* Automatic text extraction and chunking
-* Semantic embedding generation
-* Persistent vector storage using ChromaDB
-
-## 🧠 Conversational RAG
-
-* Multi-turn conversational memory
-* Context-aware retrieval
-* Conversation history integration
-* Natural AI chat experience
-
-## 🔍 Semantic Search
-
-* Vector similarity search using embeddings
-* Top-k relevant chunk retrieval
-* Source tracking with metadata
-
-## 🛠 Self-Healing Retrieval Pipeline
-
-* Confidence-based retrieval scoring
-* Weak retrieval detection
-* Automatic query rewriting
-* Retry-based semantic recovery
-
-## 🤖 Local LLM Integration
-
-* Ollama-powered local inference
-* Uses Phi-3 Mini model
-* Low-latency local AI responses
-
-## 🐳 Containerized Architecture
-
-* Dockerized backend
-* Dockerized frontend
-* Docker Compose orchestration
-* Multi-container networking
-
----
-
-# 🏗️ System Architecture
+## Architecture
 
 ```text
-                    ┌────────────────────┐
-                    │      User UI       │
-                    │    (Streamlit)     │
-                    └─────────┬──────────┘
-                              │
-                              ▼
-                    ┌────────────────────┐
-                    │   FastAPI Backend  │
-                    │  Conversational    │
-                    │   RAG Pipeline     │
-                    └─────────┬──────────┘
-                              │
-          ┌───────────────────┼───────────────────┐
-          │                   │                   │
-          ▼                   ▼                   ▼
- ┌────────────────┐  ┌────────────────┐  ┌────────────────┐
- │   ChromaDB     │  │ Embedding Model│  │     Ollama     │
- │ Vector Storage │  │ MiniLM-L6-v2  │  │   Phi3:Mini    │
- └────────────────┘  └────────────────┘  └────────────────┘
+Browser → Streamlit UI → FastAPI
+                         ├── PDF text extraction / Tesseract OCR
+                         ├── Gemini Embeddings → Chroma persistent collection
+                         └── Retrieve → Generate → Critique
+                                           ├── grounded → answer + sources
+                                           └── weak → rewrite → retry / abstain
 ```
 
----
+The default model settings are `gemini-2.5-flash` for generation and `gemini-embedding-001` for embeddings. Both are configurable. Extracted document text is sent to Gemini for embeddings and answer generation; do not upload material that you are not permitted to send to that provider.
 
-# ⚙️ Tech Stack
+## Run with Docker Compose
 
-| Layer            | Technology              |
-| ---------------- | ----------------------- |
-| Frontend         | Streamlit               |
-| Backend          | FastAPI                 |
-| Vector DB        | ChromaDB                |
-| LLM              | Ollama (Phi3 Mini)      |
-| Embeddings       | Sentence Transformers   |
-| Framework        | LangChain               |
-| Containerization | Docker + Docker Compose |
-| Language         | Python                  |
+Requirements: Docker Desktop with Compose, and a newly created Gemini API key.
 
----
+1. Copy `.env.example` to `.env`.
+2. Set `GEMINI_API_KEY` to a **new** key. Set a long random `APP_API_KEY` and a separate `APP_ACCESS_PASSWORD`.
+3. Start the services:
 
-# 🧠 How The System Works
+   ```bash
+   docker compose up --build
+   ```
 
-## 1. PDF Upload
+4. Open the UI at `http://localhost:8501`. The API health endpoint and OpenAPI docs are at `http://localhost:8000/health` and `http://localhost:8000/docs`.
 
-User uploads a PDF document through Streamlit UI.
+PowerShell example for generating a random service key:
 
-## 2. Text Extraction & Chunking
-
-The backend extracts document text and splits it into semantic chunks.
-
-## 3. Embedding Generation
-
-Each chunk is converted into vector embeddings using:
-
-```text
-sentence-transformers/all-MiniLM-L6-v2
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-## 4. Vector Storage
+The `rag_data` and `rag_vectorstore` named volumes retain uploads, the document registry, and indexed vectors across container restarts. `docker compose down -v` deletes those volumes and their contents.
 
-Embeddings are stored persistently inside ChromaDB.
+## Run without Docker
 
-## 5. User Question
-
-User asks a natural language question.
-
-## 6. Conversational Retrieval
-
-The system combines:
-
-* recent conversation history
-* current question
-
-for context-aware semantic retrieval.
-
-## 7. Confidence Evaluation
-
-If retrieval confidence is weak:
-
-* query rewriting activates
-* retrieval retries automatically
-
-## 8. LLM Response Generation
-
-Retrieved context is passed to Ollama Phi-3 Mini model for grounded answer generation.
-
----
-
-# 🔄 Self-Healing Retrieval Logic
-
-The system includes an adaptive retrieval recovery pipeline.
-
-### Workflow
-
-```text
-User Query
-    ↓
-Semantic Retrieval
-    ↓
-Confidence Check
-    ↓
-Weak Match?
-    ↓ YES
-Query Rewriting
-    ↓
-Retry Retrieval
-    ↓
-Generate Response
-```
-
-This improves:
-
-* retrieval robustness
-* ambiguous query handling
-* conversational continuity
-
----
-
-# 🐳 Dockerized Deployment
-
-## Backend Container
-
-* FastAPI API service
-* Retrieval orchestration
-* Vector search
-* Ollama integration
-
-## Frontend Container
-
-* Streamlit UI
-* Conversational interface
-* PDF upload interface
-
-## Docker Compose
-
-Coordinates:
-
-* frontend container
-* backend container
-* networking
-* startup orchestration
-
----
-
-# 🚀 Running The Project
-
-## 1. Clone Repository
+The backend still needs the Tesseract executable installed for scanned-PDF OCR. Create and activate a Python 3.11 virtual environment, then install the backend and test dependencies:
 
 ```bash
-git clone <your-repository-url>
-cd self-healing-rag
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 ```
 
----
-
-## 2. Start Ollama
+Set `GEMINI_API_KEY` and `APP_API_KEY`, then run the API from `backend/`:
 
 ```bash
-ollama serve
+cd backend
+python -m uvicorn app.main:app --reload
 ```
 
-Pull model:
+In a second terminal, install `frontend/requirements.txt`, set `BACKEND_URL=http://127.0.0.1:8000` and the same `APP_API_KEY`, then run:
 
 ```bash
-ollama pull phi3:mini
+cd frontend
+python -m streamlit run app.py
 ```
 
----
+For local development, `APP_ACCESS_PASSWORD` may be left empty. Configure it for any shared deployment.
 
-## 3. Run Using Docker Compose
+## Tests
+
+The backend tests use fake retrieval/model responses and synthetic in-memory documents; they do not need Gemini credentials or read private user documents.
 
 ```bash
-docker compose up --build
+cd backend
+python -m pytest -q
 ```
 
----
+GitHub Actions runs the backend tests and checks that the frontend compiles.
 
-## 4. Access Application
+## API overview
 
-Frontend:
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Check API, provider configuration, OCR availability, and vector-store readiness |
+| `GET` | `/documents` | List indexed sources |
+| `POST` | `/documents` | Upload and index a PDF, TXT, or Markdown file |
+| `DELETE` | `/documents/{document_id}` | Remove a source and its vectors |
+| `POST` | `/chat` | Retrieve evidence, generate, critique, and retry or abstain |
 
-```text
-http://localhost:8501
-```
+Data endpoints require the `X-App-Key` header when `APP_API_KEY` is configured. The health endpoint remains public for service checks.
 
-Backend Docs:
+## Challenge evidence
 
-```text
-http://localhost:8000/docs
-```
+See [docs/evidence-pack.md](docs/evidence-pack.md) for the lifecycle notes, model choices, verification record, and remaining ship checklist.
 
----
+## Scope and deployment notes
 
-# 📂 Project Structure
+This is a single-workspace challenge build, not a finished multi-tenant enterprise product. The shared API key and optional workspace password are simple access gates; they are not SSO, user roles, or per-customer data isolation. A production rollout should add managed identity, tenant-scoped indexes, audit retention rules, rate limits, backups, and provider-specific privacy review.
 
-```text
-self-healing-rag/
-│
-├── backend/
-│   ├── app/
-│   │   ├── services/
-│   │   ├── models/
-│   │   ├── main.py
-│   │   └── ...
-│   ├── data/
-│   ├── vectorstore/
-│   ├── Dockerfile
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── app.py
-│   ├── Dockerfile
-│   └── requirements.txt
-│
-├── docker-compose.yml
-├── README.md
-└── .gitignore
-```
+Do not commit `.env`, uploaded documents, SQLite/vector-store files, model credentials, or generated user data. Revoke exposed credentials; deleting a secret from the latest file does not erase it from earlier Git history.
 
----
-
-# 📌 Key Engineering Concepts Demonstrated
-
-* Conversational RAG
-* Semantic Retrieval
-* Vector Databases
-* Self-Healing AI Pipelines
-* Query Rewriting
-* Confidence-Based Retrieval
-* Docker Networking
-* Multi-Container Architecture
-* FastAPI Backend Design
-* Local LLM Orchestration
-* Persistent Vector Storage
-* AI System Deployment
-
----
-
-# 🔮 Future Enhancements
-
-* Multi-document filtering
-* Streaming responses
-* Hybrid search (BM25 + Vector)
-* Reranking pipeline
-* Authentication system
-* Cloud deployment
-* Kubernetes orchestration
-* CI/CD pipeline
-* Multi-user support
-* Role-based document isolation
-
----
-
-#
-
----
-
-# 👨‍💻 Author
-
-Laxman Kalyani
-
-AI Engineer | Generative AI | RAG Systems | FastAPI | LangChain | Docker
-
----
-
-# ⭐ Project Highlights
-
-✅ Conversational AI Assistant
-
-✅ Self-Healing Retrieval Logic
-
-✅ Fully Dockerized Architecture
-
-✅ Persistent Vector Database
-
-✅ Context-Aware Question Answering
-
-✅ Enterprise-Style AI System Design

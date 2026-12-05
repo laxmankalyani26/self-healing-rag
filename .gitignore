@@ -1,23 +1,31 @@
 # Virtual environments
 venv/
+.venv/
 .env
+.env.*
+!.env.example
 
 # Python cache
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.ruff_cache/
 
 # Vector database
-backend/vectorstore/
+**/vectorstore/
+backend/backend/vectorstore/
 
 # Uploaded documents
-backend/data/*.pdf
-backend/data/*.docx
+backend/data/uploads/
+*.pdf
+*.docx
+*.sqlite3
 
 # OS files
 .DS_Store
 Thumbs.db
-.env
 
 # Docker cache
 *.log
+
