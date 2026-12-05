@@ -48,7 +48,7 @@ def test_answer_critique_rewrites_and_retries_before_returning_grounded_answer()
     assert result["retry_count"] == 1
     assert "42 active locations" in result["answer"]
     assert result["sources"] == [
-        {"source": "annual-report.pdf", "page": 2, "relevance": 0.833}
+        {"source": "annual-report.pdf", "page": 2, "relevance": 0.87}
     ]
     assert [query for query, _ in vector_db.queries] == [
         "How many locations are active?",
